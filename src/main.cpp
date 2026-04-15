@@ -1,8 +1,11 @@
 #include <Arduino.h>
 
-#define BLINKER_WIFI
-#include <Blinker.h>
-#include "WiFiManager.h"  // wifi自动配网
+#include <freertos/FreeRTOS.h> // 引入FreeRTOS库
+#include <freertos/task.h>
+
+#define BLINKER_WIFI      // 使用WiFi连接
+#include <Blinker.h>      // 引入Blinker库
+#include <WiFiManager.h>  // wifi自动配网
 #include <ESP32Servo.h>   // 舵机
 #include <DHT.h>          // 温湿度
 
@@ -23,13 +26,15 @@ Servo servo_door, servo_light1, servo_light2_on, servo_light2_off, servo_light3;
 DHT dht(DHTPIN, DHTTYPE);
 
 const int buzzerPin = 33;     // 蜂鸣器
-const int buzzerChannel = 6;  // LED通道   // 舵机占了四个通道，默认从0通道开始
+const int buzzerChannel = 6;  // LED通道  舵机占了四个通道，默认从0通道开始
 const int resolution = 8;     // 分辨率为8位
 const int freq = 2000;        // 频率为2kHZ
 
 // #define redPin 32   // LED
 // #define greenPin 23
 // #define bluePin 22
+
+
 
 void WiFiEvent(WiFiEvent_t event) {  // wifi断网检测
   switch (event) {
@@ -50,11 +55,11 @@ BlinkerButton door("door");  // 开门
 void door_callback(const String& state) {
   ledcWrite(buzzerChannel, 10);
   ledcWriteTone(buzzerChannel, 900);
-  Blinker.delay(25);
+  delay(25);
   ledcWriteTone(buzzerChannel, 0);  // 停止发声
 
   servo_door.write(180);
-  Blinker.delay(500);
+  delay(500);
   servo_door.write(0);
   door.text("已开门");
   door.print();
@@ -65,31 +70,31 @@ int on = 0, off = 0;
 BlinkerButton light1_on("light1_on");  // 灯1开
 void light1_on_callback(const String& state) {
   servo_light1.write(2043);  // 1543+500
-  Blinker.delay(100);
+  delay(100);
   servo_light1.write(1542);
-  Blinker.delay(1000);
+  delay(1000);
   on++;
 }
 BlinkerButton light1_off("light1_off");  // 灯1关
 void light1_off_callback(const String& state) {
   servo_light1.write(984);  // 1484-500
-  Blinker.delay(100);
+  delay(100);
   servo_light1.write(1485);
-  Blinker.delay(1000);
+  delay(1000);
   off++;
 }
 
 BlinkerButton light2_on("light2_on");  // 灯2开
 void light2_on_callback(const String& state) {
   servo_light2_on.write(0);
-  Blinker.delay(500);
+  delay(500);
   servo_light2_on.write(180);
   on++;
 }
 BlinkerButton light2_off("light2_off");  // 灯2关
 void light2_off_callback(const String& state) {
   servo_light2_off.write(180);
-  Blinker.delay(500);
+  delay(500);
   servo_light2_off.write(0);
   off++;
 }
@@ -97,17 +102,17 @@ void light2_off_callback(const String& state) {
 BlinkerButton light3_on("light3_on");  // 灯3开
 void light3_on_callback(const String& state) {
   servo_light3.write(984);  // 1484-500
-  Blinker.delay(100);
+  delay(100);
   servo_light3.write(1485);
-  Blinker.delay(1000);
+  delay(1000);
   on++;
 }
 BlinkerButton light3_off("light3_off");  // 灯3关
 void light3_off_callback(const String& state) {
   servo_light3.write(2043);  // 1543+500
-  Blinker.delay(100);
+  delay(100);
   servo_light3.write(1542);
-  Blinker.delay(1000);
+  delay(1000);
   off++;
 }
 
@@ -134,8 +139,8 @@ void weatherData(const String& data) {
   weather = doc["weather"].as<String>();
   temp = doc["temp"].as<int>();
   humi = doc["humi"].as<int>();
-  sprintf(power, "%s级", doc["power"].as<String>());
-  sprintf(wind, "%s风", doc["wind"].as<String>());
+  snprintf(power, sizeof(power), "%s级", doc["power"].as<String>().c_str());
+  snprintf(wind, sizeof(wind), "%s风", doc["wind"].as<String>().c_str());
 }
 
 // void color(unsigned char red, unsigned char green, unsigned char blue)  // LED
@@ -163,6 +168,14 @@ void dataRead(const String& data)  // 接收手机发送来的数据
   }
 }
 
+void Task_BlinkerRun(void *pvParameters);     // Blinker运行
+void Task_RuntimeUpdate(void *pvParameters);  // 设备运行时间更新
+void Task_SignalUpdate(void *pvParameters);   // wifi信号强度更新
+void Task_SensorReport(void *pvParameters);   // 传感器数据上报
+void Task_WeatherUpdate(void *pvParameters);  // 天气数据更新
+
+
+
 void setup() {
   Serial.begin(115200);
   WiFi.onEvent(WiFiEvent);  // 注册wifi回调
@@ -174,16 +187,16 @@ void setup() {
   WiFiManager manager;
   manager.autoConnect("ESP32");  // 自动连接，连接失败转为AP模式
 
-  // Serial.print("SSID:");  // 兼容点灯wifi连接
-  String WiFiSSID = WiFi.SSID();
-  char ssid1[WiFiSSID.length() + 1];
-  WiFiSSID.toCharArray(ssid1, WiFiSSID.length() + 1);  // 字符串转字符数组
+  String WiFiSSID = WiFi.SSID();  // 获取连接的SSID
+  char ssid1[33] = {0};
+  WiFiSSID.toCharArray(ssid1, sizeof(ssid1));  // String 转 char*
+  // Serial.print("SSID:");
   // Serial.println(ssid1);
 
+  String WiFiPSK = WiFi.psk();  // 获取连接的密码
+  char pswd1[65] = {0};
+  WiFiPSK.toCharArray(pswd1, sizeof(pswd1));
   // Serial.print("Password:");
-  String WiFiPSK = WiFi.psk();
-  char pswd1[WiFiPSK.length() + 1];
-  WiFiPSK.toCharArray(pswd1, WiFiPSK.length() + 1);
   // Serial.println(pswd1);
 
   Blinker.begin(auth, ssid1, pswd1);  // 连接MQTT
@@ -225,79 +238,131 @@ void setup() {
   Blinker.attachDataStorage(dataStorage);  // 注册历史数据存储
 
   Blinker.attachData(dataRead);  // 注册接收手机发来的数据
+
+  // 创建 FreeRTOS 任务
+  xTaskCreate(
+    Task_BlinkerRun,     // 任务函数
+    "BlinkerRun",        // 任务名称（调试用）
+    4096,                // 堆栈大小（字节）
+    NULL,                // 任务参数
+    4,                   // 任务优先级（数字越大优先级越高）
+    NULL                 // 任务句柄
+  );
+  xTaskCreate(Task_RuntimeUpdate, "Runtime", 2048, NULL, 1, NULL);
+  xTaskCreate(Task_SignalUpdate, "Signal", 2048, NULL, 2, NULL);
+  xTaskCreate(Task_SensorReport, "Sensor", 4096, NULL, 2, NULL);
+  xTaskCreate(Task_WeatherUpdate, "Weather", 4096, NULL, 3, NULL);
 }
 
-void loop() {
-  Blinker.run();
 
+
+void loop() {
   // Serial.println(Blinker.connected());
-  // Blinker.delay(1000);
-  if (Blinker.connected() == true && !linkTest) {  // 连接MQTT成功LED闪烁两下
+  // delay(1000);
+
+  // 连接MQTT成功LED闪烁两下
+  if (Blinker.connected() == true && !linkTest) {
     digitalWrite(LED_BUILTIN, LOW);
-    Blinker.delay(500);
+    delay(500);
     digitalWrite(LED_BUILTIN, HIGH);
-    Blinker.delay(100);
+    delay(100);
     digitalWrite(LED_BUILTIN, LOW);
-    Blinker.delay(50);
+    delay(50);
     digitalWrite(LED_BUILTIN, HIGH);
-    Blinker.delay(100);
+    delay(100);
     digitalWrite(LED_BUILTIN, LOW);
     linkTest = true;
-
-    // Blinker.weather(440100);
   }
-
-  time_t run_time = Blinker.runTime();  // 设备运行时间
-  runTime.print(run_time);
-
-  int dbm = WiFi.RSSI();  // wifi信号强度
-  switch (dbm / 10) {
-    case -6:
-      signal_.icon("fa-duotone fa-signal-bars-good");  //3格
-      break;
-    case -7:
-      signal_.icon("fa-duotone fa-signal-bars-fair");  //2格
-      break;
-    case -8:
-      signal_.icon("fa-duotone fa-signal-bars-weak");  //1格
-      break;
-    case -9:
-      signal_.icon("fa-duotone fa-signal-bars-slash");  //无信号
-      break;
-    default:
-      signal_.icon("fa-duotone fa-signal-bars");  //4格
-      break;
-  }
-  signal_.print(dbm);
-  // Serial.println(dbm);
-
-  float t = dht.readTemperature();         // 温度
-  float h = dht.readHumidity();            // 湿度
-  float at = dht.computeHeatIndex(false);  // 体感温度
-  temperature.print(t);
-  humidity.print(h);
-  apparentTemperature.print(at);
-  // Serial.printf("温度：%.2f °C\n", t);
-  // Serial.printf("湿度：%.2f %%RH\n", h);
-  // Serial.printf("体感：%.2f °C\n\n", at);
-
-  if (Blinker.hour() % 2 == 0 && Blinker.minute() == 0 && Blinker.second() < 1) {  // 在线天气，每隔两小时更新
-    Blinker.weather(440100);
-  }
-  weather_out.print(weather);
-  temperature_out.print(temp);
-  humidity_out.print(humi);
-  power_out.print(power, wind);
-  // Serial.printf("天气：%s\n", weather);
-  // Serial.printf("温度：%d\n", temp);
-  // Serial.printf("湿度：%d\n", humi);
-  // Serial.printf("风力：%s\n", power);
-  // Serial.printf("风向：%s\n\n", wind);
 
   // color(255,255,255); // LED
 
   // uint32_t freeHeap = ESP.getFreeHeap();  // 剩余内存
   // Serial.println(freeHeap);
+  
+  vTaskDelay(1000 / portTICK_PERIOD_MS);  // 所有工作已由 FreeRTOS 任务接管，这里只需让出 CPU
+}
 
-  Blinker.delay(1000);
+
+
+// Blinker运行任务
+void Task_BlinkerRun(void *pvParameters) {
+  while (1) {
+    Blinker.run();
+    vTaskDelay(10 / portTICK_PERIOD_MS); // 每10ms执行一次，保持响应灵敏
+  }
+}
+
+// 设备运行时间更新任务
+void Task_RuntimeUpdate(void *pvParameters) {
+  while (1) {
+    time_t run_time = Blinker.runTime();
+    runTime.print(run_time);
+    vTaskDelay(1000 / portTICK_PERIOD_MS);
+  }
+}
+
+// wifi信号强度更新任务
+void Task_SignalUpdate(void *pvParameters) {
+  while (1) {
+    int dbm = WiFi.RSSI();
+    switch (dbm / 10) {
+        case -6: signal_.icon("fa-duotone fa-signal-bars-good"); break;   // 3格
+        case -7: signal_.icon("fa-duotone fa-signal-bars-fair"); break;   // 2格
+        case -8: signal_.icon("fa-duotone fa-signal-bars-weak"); break;   // 1格
+        case -9: signal_.icon("fa-duotone fa-signal-bars-slash"); break;  // 无信号
+        default: signal_.icon("fa-duotone fa-signal-bars"); break;        // 4格
+    }
+    signal_.print(dbm);
+    // Serial.println(dbm);
+    
+    vTaskDelay(5000 / portTICK_PERIOD_MS); // 5秒
+  }
+}
+
+// 传感器数据更新任务
+void Task_SensorReport(void *pvParameters) {
+  while (1) {
+    float t = dht.readTemperature();        // 温度
+    float h = dht.readHumidity();           // 湿度
+    float at = dht.computeHeatIndex(false); // 体感温度
+
+    temperature.print(t);
+    humidity.print(h);
+    apparentTemperature.print(at);
+
+    // Serial.printf("温度：%.2f °C\n", t);
+    // Serial.printf("湿度：%.2f %%RH\n", h);
+    // Serial.printf("体感：%.2f °C\n\n", at);
+    
+    // UBaseType_t uxHighWaterMark = uxTaskGetStackHighWaterMark(NULL);
+    // Serial.printf("Sensor task stack free: %d\n", uxHighWaterMark);
+    
+    vTaskDelay(2000 / portTICK_PERIOD_MS); // 2秒
+  }
+}
+
+// 天气数据更新任务
+void Task_WeatherUpdate(void *pvParameters) {
+  static bool first = false;
+  while (1) {
+    // 第一次连上网就获取天气数据，后续每两小时更新一次
+    if (!first && linkTest) {
+      Blinker.weather(440100);
+      first = true;
+    } else if (Blinker.hour() % 2 == 0 && Blinker.minute() == 0 && Blinker.second() < 5) {
+      Blinker.weather(440100);
+    }
+    weather_out.print(weather);
+    temperature_out.print(temp);
+    humidity_out.print(humi);
+    power_out.print(power, wind);
+
+    // Serial.printf("天气：%s\n", weather);
+    // Serial.printf("温度：%d\n", temp);
+    // Serial.printf("湿度：%d\n", humi);
+    // Serial.printf("风力：%s\n", power);
+    // Serial.printf("风向：%s\n\n", wind);
+    
+    vTaskDelay(60000 / portTICK_PERIOD_MS); // 60秒
+  }
 }
